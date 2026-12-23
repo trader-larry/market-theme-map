@@ -25,6 +25,10 @@
   .seg button.on { background: var(--panel2); color: var(--text); font-weight: 600; }
   .icon { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 50%;
           width: 30px; height: 30px; cursor: pointer; font: 600 14px system-ui; }
+  .textbtn { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 15px;
+             height: 30px; padding: 0 12px; cursor: pointer; font: 600 13px system-ui; white-space: nowrap; }
+  .textbtn:hover, .icon:hover { border-color: var(--accent); }
+  .textbtn:disabled { opacity: .5; cursor: default; }
   .status { margin-left: auto; color: var(--muted); font-size: 12px; }
   .err { color: #f59e0b; }
   main { max-width: 1280px; margin: 0 auto; padding: 8px 16px 40px; }
@@ -116,6 +120,7 @@
   <div class="group">
     <button class="icon" id="refresh" title="Refresh prices now">&#x21bb;</button>
     <button class="icon" id="helpBtn" title="How to read this">?</button>
+    <button class="textbtn" id="downloadImg" title="Save the map and table as a PNG picture">&#x2913; Download image</button>
   </div>
   <div class="status" id="status">Loading&hellip;</div>
 </div>
@@ -364,6 +369,114 @@ async function checkUpdate() {
     $("updateClose").onclick = () => { store("updateSeen", v.latest); el.innerHTML = ""; };
   } catch (e) { /* offline: show nothing */ }
 }
+
+// Download image: draw the map and the all-periods table onto a canvas and save it as a PNG.
+// Drawn directly rather than screenshotted, so it needs no extra library and works offline.
+function drawImage() {
+  const d = state.data; if (!d) return null;
+  const S = 2, W = 1240, PAD = 24, GAP = 10, COLS = 5, TH = 104;
+  const tiles = sorted(d.themes);
+  const tw = (W - 2 * PAD - GAP * (COLS - 1)) / COLS;
+  const gridH = Math.ceil(tiles.length / COLS) * (TH + GAP);
+  const t = state.table, RH = 26;
+  const rowsT = t ? (() => {
+    const { col, dir } = tableSort(), n = v => v == null ? -Infinity : v;
+    return [...t.rows].sort((a, b) => col === "name" ? dir * a.name.localeCompare(b.name)
+      : dir * (n(a.moves[col]) - n(b.moves[col])) || a.name.localeCompare(b.name));
+  })() : [];
+  const tableH = t ? 40 + RH * (rowsT.length + 1) : 0;
+  const H = 96 + gridH + tableH + 44;
+  const c = document.createElement("canvas");
+  c.width = W * S; c.height = H * S;
+  const g = c.getContext("2d");
+  g.scale(S, S);
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  const font = (w, px) => g.font = `${w} ${px}px ${FONT}`;
+  const fit = (txt, max) => {  // shorten text with an ellipsis so it stays inside its box
+    if (g.measureText(txt).width <= max) return txt;
+    while (txt.length > 1 && g.measureText(txt + "…").width > max) txt = txt.slice(0, -1);
+    return txt + "…";
+  };
+  const rrect = (x, y, w, h, r) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); };
+  g.fillStyle = "#13151a"; g.fillRect(0, 0, W, H);
+  g.textBaseline = "alphabetic";
+
+  // Header
+  g.fillStyle = "#e7e9ee"; font(700, 24); g.fillText("Market Theme Map", PAD, 42);
+  g.fillStyle = "#8b92a3"; font(400, 13);
+  const rankTxt = state.rank === "Name" ? "sorted by name" : `ranked by ${state.rank.toLowerCase()}`;
+  g.fillText(`${state.view} · ${state.period} move · ${rankTxt}`, PAD, 64);
+  const stat = `${d.lastDay ? "Prices through " + d.lastDay + " · " : ""}Updated ${d.asof || "–"}${d.demo ? " · DEMO DATA" : ""}`;
+  g.textAlign = "right"; g.fillText(stat, W - PAD, 64); g.textAlign = "left";
+
+  // Map tiles
+  tiles.forEach((x, i) => {
+    const tx = PAD + (i % COLS) * (tw + GAP), ty = 84 + Math.floor(i / COLS) * (TH + GAP);
+    g.fillStyle = heat(x.avg); rrect(tx, ty, tw, TH, 10); g.fill();
+    g.fillStyle = "#fff"; font(600, 14);
+    const tag = x.etf ? (x.basis === "etf" ? x.etf.t : "avg of stocks") : "";
+    let name = fit(x.name, tw - 24 - (tag ? g.measureText(tag).width * 0.8 + 8 : 0));
+    g.fillText(name, tx + 12, ty + 24);
+    if (tag) { const nw = g.measureText(name).width; font(600, 11); g.globalAlpha = .8; g.fillText(tag, tx + 16 + nw, ty + 24); g.globalAlpha = 1; }
+    font(700, 26); g.fillText(fmtPct(x.avg), tx + 12, ty + 56);
+    font(400, 12); g.globalAlpha = .85;
+    g.fillText(`Median ${fmtPct(x.median)}`, tx + 12, ty + TH - 20);
+    g.textAlign = "right"; g.fillText(`${x.adv}/${x.count} up`, tx + tw - 12, ty + TH - 20); g.textAlign = "left";
+    g.globalAlpha = 1;
+    g.fillStyle = "rgba(0,0,0,.35)"; rrect(tx + 12, ty + TH - 12, tw - 24, 4, 2); g.fill();
+    g.fillStyle = "rgba(255,255,255,.85)"; rrect(tx + 12, ty + TH - 12, (tw - 24) * (x.count ? x.adv / x.count : 0), 4, 2); g.fill();
+  });
+
+  // All-periods table
+  let y = 84 + gridH + 14;
+  if (t) {
+    g.fillStyle = "#e7e9ee"; font(600, 15); g.fillText(`All periods · ${state.view}`, PAD, y + 12);
+    y += 26;
+    const nameW = 260, cw = (W - 2 * PAD - nameW) / t.periods.length;
+    g.fillStyle = "#1b1e25"; rrect(PAD, y, W - 2 * PAD, RH * (rowsT.length + 1), 10); g.fill();
+    g.fillStyle = "#8b92a3"; font(600, 12);
+    g.fillText(state.view === "Sectors" ? "SECTOR" : "THEME", PAD + 10, y + 17);
+    g.textAlign = "right";
+    t.periods.forEach((p, j) => {
+      g.fillStyle = p === state.period ? "#e7e9ee" : "#8b92a3";
+      g.fillText(p, PAD + nameW + (j + 1) * cw - 10, y + 17);
+      if (p === state.period) { g.fillStyle = "#60a5fa"; g.fillRect(PAD + nameW + j * cw, y + RH - 2, cw, 2); }
+    });
+    g.textAlign = "left";
+    rowsT.forEach((r, k) => {
+      const ry = y + RH * (k + 1);
+      g.fillStyle = "#2d323e"; g.fillRect(PAD, ry, W - 2 * PAD, 1);
+      g.fillStyle = "#e7e9ee"; font(600, 13);
+      const nm = fit(r.name, nameW - 70); g.fillText(nm, PAD + 10, ry + 17);
+      if (r.etf) { const nw = g.measureText(nm).width; font(400, 12); g.fillStyle = "#8b92a3"; g.fillText(r.etf, PAD + 16 + nw, ry + 17); }
+      t.periods.forEach((p, j) => {
+        const cx = PAD + nameW + j * cw;
+        g.fillStyle = heat(r.moves[p], p); g.fillRect(cx, ry + 1, cw, RH - 1);
+        g.fillStyle = "#fff"; font(600, 13); g.textAlign = "right";
+        g.fillText(fmtPct(r.moves[p]), cx + cw - 10, ry + 17); g.textAlign = "left";
+      });
+    });
+    y += RH * (rowsT.length + 1);
+  }
+
+  g.fillStyle = "#8b92a3"; font(400, 12); g.textAlign = "center";
+  g.fillText("Prices delayed. For information only, not investment advice. Data: Yahoo Finance.", W / 2, y + 28);
+  return c;
+}
+
+$("downloadImg").onclick = () => {
+  const c = drawImage();
+  if (!c) { $("status").textContent = "Nothing to save yet. Wait for prices to load."; return; }
+  const btn = $("downloadImg"); btn.disabled = true;
+  c.toBlob(blob => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `market-theme-map-${state.view.toLowerCase()}-${state.period}-${new Date().toISOString().slice(0, 10)}.png`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    btn.disabled = false;
+  }, "image/png");
+};
 
 seg($("views"), VIEWS, "view");
 seg($("periods"), PERIODS, "period");
