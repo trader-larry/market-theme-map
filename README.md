@@ -12,6 +12,7 @@ A heatmap of the stock market grouped by investment theme, that runs on your own
 - **Rank themes** by average move, by breadth (share of stocks up), or by name
 - **Theme stats:** equal-weighted average, median (so one big mover can't distort the picture) and breadth
 - **Stock details:** price chart, analysts' mean price target and upside, low and high targets, number of analysts, consensus rating, P/E, market cap and 52-week range
+- **Download image:** one click saves the map and the all-periods table as a PNG picture, ready to share
 - **Free, delayed data** from Yahoo Finance, refreshed every 5 minutes
 - **No dependencies:** pure Python standard library plus one HTML page, so there's nothing to `pip install`
 
